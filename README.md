@@ -43,7 +43,7 @@ concurrency:
 
 jobs:
   scan:
-    uses: sebiweise/security-workflows/.github/workflows/scan.yml@v1.1.0
+    uses: sebiweise/security-workflows/.github/workflows/scan.yml@v1.1.1
 ```
 
 Reference a release tag; the repo's Dependabot `github-actions` entry then
@@ -68,7 +68,7 @@ falls back to the hosted runner when the variable is unset:
 ```yaml
 jobs:
   scan:
-    uses: sebiweise/security-workflows/.github/workflows/scan.yml@v1.1.0
+    uses: sebiweise/security-workflows/.github/workflows/scan.yml@v1.1.1
     with:
       runs-on: ${{ vars.LINUX_RUNNER || 'ubuntu-latest' }}
 ```
