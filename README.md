@@ -12,7 +12,8 @@ ones included, with open-source tools only: no account, no token, no line limit.
 | `gitleaks` | [Gitleaks](https://github.com/gitleaks/gitleaks) | Secrets anywhere in the git history | any finding |
 
 Everything else is still listed in the job log and the run's summary page, and
-each job uploads its raw JSON report as an artifact (kept 14 days).
+each job uploads its raw JSON report as an artifact (kept 14 days). A failed
+upload, e.g. because the artifact quota is full, does not fail the job.
 
 Results do not appear in the repo's Security tab: uploading SARIF there needs
 GitHub Advanced Security on private repos. Dependabot alerts and security

@@ -124,7 +124,11 @@ jobs:
             exit 1
           fi
 
+      # The raw report is a convenience: the findings are in the log and the
+      # summary, and the Report step has already decided the job. A failed
+      # upload (e.g. the account's artifact quota is full) must not fail it.
       - if: always()
+        continue-on-error: true
         uses: actions/upload-artifact@v7
         with:
           name: semgrep
@@ -202,7 +206,11 @@ jobs:
             exit 1
           fi
 
+      # The raw report is a convenience: the findings are in the log and the
+      # summary, and the Report step has already decided the job. A failed
+      # upload (e.g. the account's artifact quota is full) must not fail it.
       - if: always()
+        continue-on-error: true
         uses: actions/upload-artifact@v7
         with:
           name: trivy
