@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs the Report steps of scan.yml against hand-made scanner reports and
+# Runs the report steps of scan.yml against hand-made scanner reports and
 # checks the gate: broken reports fail, clean scans pass, severe findings fail,
 # and scanner-controlled strings cannot start a workflow command or break the
 # summary table. Needs bash, jq and yq (all on the GitHub-hosted runners).
@@ -13,8 +13,8 @@ trap 'rm -rf "$work"' EXIT
 failures=0
 
 for job in semgrep trivy; do
-  yq -r ".jobs.$job.steps[] | select(.name == \"Report\") | .run" "$workflow" > "$work/$job.sh"
-  [[ -s "$work/$job.sh" ]] || { echo "no Report step in job $job"; exit 1; }
+  yq -r ".jobs.scan.steps[] | select(.name == \"${job^} report\") | .run" "$workflow" > "$work/$job.sh"
+  [[ -s "$work/$job.sh" ]] || { echo "no report step for $job"; exit 1; }
 done
 
 # check <job> <expected exit> <name> <report content, or MISSING> [text the output must contain]
@@ -56,6 +56,10 @@ check() {
   fi
   echo "ok   $job: $name"
 }
+
+# Gitleaks needs the whole history; a shallow checkout would pass unnoticed.
+depth=$(yq -r '.jobs.scan.steps[] | select(.uses == "actions/checkout*") | .with."fetch-depth"' "$workflow")
+[[ "$depth" = 0 ]] || { echo "FAIL checkout: fetch-depth is $depth, expected 0"; failures=$((failures + 1)); }
 
 # Broken scanner output fails closed.
 for job in semgrep trivy; do

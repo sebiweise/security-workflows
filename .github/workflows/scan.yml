@@ -35,7 +35,7 @@ on:
         type: string
         default: CRITICAL HIGH ERROR
       runs-on:
-        description: Runner label for all three jobs, e.g. a self-hosted runner's label so a private repo saves its hosted minutes. The jobs need bash, git (for the full-history checkout), jq 1.6 or later and a Docker daemon on the runner; with Docker through a mounted socket, the runner's work directory must have the same path on the host.
+        description: Runner label for the job, e.g. a self-hosted runner's label so a private repo saves its hosted minutes. The jobs need bash, git (for the full-history checkout), jq 1.6 or later and a Docker daemon on the runner; with Docker through a mounted socket, the runner's work directory must have the same path on the host.
         type: string
         default: ubuntu-latest
 
@@ -57,20 +57,35 @@ env:
   GITLEAKS_IMAGE: ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
 
 jobs:
-  semgrep:
-    if: inputs.semgrep
+  # One job for all three tools: GitHub bills every job in full minutes, so
+  # three short jobs cost up to twice as much. Each step runs even if an earlier
+  # tool failed, so one run shows the findings of all of them.
+  scan:
+    # A pull request was scanned before it was merged. Its merge commit is made
+    # by GitHub (committer web-flow) and names the pull request; a skipped job
+    # costs nothing. Commits pushed directly, and the schedule, are scanned.
+    if: >-
+      github.event_name != 'push'
+      || github.event.head_commit.committer.username != 'web-flow'
+      || !(startsWith(github.event.head_commit.message, 'Merge pull request #')
+      || contains(github.event.head_commit.message, '(#'))
     runs-on: ${{ inputs.runs-on }}
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+          # Gitleaks scans the whole history: a secret removed in a later
+          # commit is still leaked. Always 0: `x && 0 || 1` would yield 1,
+          # because 0 is falsy in expressions.
+          fetch-depth: 0
 
       # Suppress a false positive with a `// nosemgrep: <rule-id>` comment on the
       # line, or exclude paths in .semgrepignore.
       # The report goes to the runner's temp dir, outside the checkout, so a
       # file or symlink of the same name in the repo cannot redirect it.
-      - name: Scan
+      - name: Semgrep scan
+        if: ${{ !cancelled() && inputs.semgrep }}
         env:
           RULES: ${{ inputs.semgrep-rules }}
           REPORT: ${{ runner.temp }}/semgrep.json
@@ -82,7 +97,8 @@ jobs:
 
       # Fails closed: a missing, empty or malformed report fails the job instead
       # of counting as zero findings. A clean scan still has `results: []`.
-      - name: Report
+      - name: Semgrep report
+        if: ${{ !cancelled() && inputs.semgrep }}
         env:
           FAIL_ON: ${{ inputs.semgrep-fail-on }}
           REPORT: ${{ runner.temp }}/semgrep.json
@@ -124,33 +140,13 @@ jobs:
             exit 1
           fi
 
-      # The raw report is a convenience: the findings are in the log and the
-      # summary, and the Report step has already decided the job. A failed
-      # upload (e.g. the account's artifact quota is full) must not fail it.
-      - if: always()
-        continue-on-error: true
-        uses: actions/upload-artifact@v7
-        with:
-          name: semgrep
-          path: ${{ runner.temp }}/semgrep.json
-          if-no-files-found: warn
-          retention-days: 14
-
-  trivy:
-    if: inputs.trivy
-    runs-on: ${{ inputs.runs-on }}
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-
       # Lock files (pnpm, npm, pip, ...) for known vulnerabilities, Dockerfiles
       # for misconfigurations. Suppress a finding by its ID in .trivyignore.
       # Trivy runs from /tmp, not the repo, so it does not load a trivy.yaml
       # from the scanned repo (which could skip paths or divert the report).
       # Trivy fails on an --ignorefile that does not exist, hence the check.
-      - name: Scan
+      - name: Trivy scan
+        if: ${{ !cancelled() && inputs.trivy }}
         env:
           REPORT: ${{ runner.temp }}/trivy.json
         run: |
@@ -162,7 +158,8 @@ jobs:
 
       # Fails closed like the Semgrep report. A clean scan still has a
       # SchemaVersion; Results may be missing when there is nothing to scan.
-      - name: Report
+      - name: Trivy report
+        if: ${{ !cancelled() && inputs.trivy }}
         env:
           REPORT: ${{ runner.temp }}/trivy.json
         run: |
@@ -206,29 +203,6 @@ jobs:
             exit 1
           fi
 
-      # The raw report is a convenience: the findings are in the log and the
-      # summary, and the Report step has already decided the job. A failed
-      # upload (e.g. the account's artifact quota is full) must not fail it.
-      - if: always()
-        continue-on-error: true
-        uses: actions/upload-artifact@v7
-        with:
-          name: trivy
-          path: ${{ runner.temp }}/trivy.json
-          if-no-files-found: warn
-          retention-days: 14
-
-  gitleaks:
-    if: inputs.gitleaks
-    runs-on: ${{ inputs.runs-on }}
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-          # The whole history: a secret removed in a later commit is still leaked.
-          fetch-depth: 0
-
       # A false positive goes into .gitleaksignore by its fingerprint (printed
       # in the log); a leaked secret has to be rotated, not ignored. The
       # explicit --config (the default rules) keeps Gitleaks from loading a
@@ -243,10 +217,27 @@ jobs:
       # costs time and memory and gives false positives. The trade-off: a
       # secret in a file that also holds a NUL byte is not scanned, which is
       # Gitleaks' normal handling of binary files.
-      - run: |
+      - name: Gitleaks scan
+        if: ${{ !cancelled() && inputs.gitleaks }}
+        timeout-minutes: 10
+        run: |
           mkdir -p .git/info
           printf '* !diff\n' > .git/info/attributes
           config="$RUNNER_TEMP/gitleaks.toml"
           printf '[extend]\nuseDefault = true\n' > "$config"
           docker run --rm -v "$PWD:/repo" -v "$config:/etc/gitleaks.toml:ro" "$GITLEAKS_IMAGE" \
             git /repo --config /etc/gitleaks.toml --redact --verbose --no-banner
+
+      # The raw reports are a convenience: the findings are in the log and the
+      # summary, and the report steps have already decided the job. A failed
+      # upload (e.g. the account's artifact quota is full) must not fail it.
+      - if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          name: security-reports
+          path: |
+            ${{ runner.temp }}/semgrep.json
+            ${{ runner.temp }}/trivy.json
+          if-no-files-found: ignore
+          retention-days: 14

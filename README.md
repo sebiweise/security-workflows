@@ -5,15 +5,23 @@
 One reusable GitHub Actions workflow that security-scans a repository, private
 ones included, with open-source tools only: no account, no token, no line limit.
 
-| Job | Tool | Finds | Fails the job on |
+| Step | Tool | Finds | Fails the job on |
 |---|---|---|---|
 | `semgrep` | [Semgrep CE](https://github.com/semgrep/semgrep) | Insecure code (SAST): TS/JS, React, Next.js, Python, Dockerfiles | `CRITICAL`, `HIGH`, `ERROR` (configurable) |
 | `trivy` | [Trivy](https://github.com/aquasecurity/trivy) | Known vulnerabilities in lock files, misconfigured Dockerfiles | `CRITICAL` with a fixed version available |
 | `gitleaks` | [Gitleaks](https://github.com/gitleaks/gitleaks) | Secrets anywhere in the git history | any finding |
 
 Everything else is still listed in the job log and the run's summary page, and
-each job uploads its raw JSON report as an artifact (kept 14 days). A failed
+the raw JSON reports are uploaded as an artifact (kept 14 days). A failed
 upload, e.g. because the artifact quota is full, does not fail the job.
+
+All three run in one job, `scan`, because GitHub bills every job in full
+minutes. A failing tool does not stop the others. In a ruleset, require the
+check `scan / scan` (up to v1 there was one check per tool).
+
+On a `push` that only merges a pull request the job is skipped, which costs
+nothing: the pull request itself was scanned. Commits pushed directly are
+scanned.
 
 Results do not appear in the repo's Security tab: uploading SARIF there needs
 GitHub Advanced Security on private repos. Dependabot alerts and security
@@ -44,7 +52,7 @@ concurrency:
 
 jobs:
   scan:
-    uses: sebiweise/security-workflows/.github/workflows/scan.yml@v1.1.1
+    uses: sebiweise/security-workflows/.github/workflows/scan.yml@v2.0.0
 ```
 
 Reference a release tag; the repo's Dependabot `github-actions` entry then
@@ -58,10 +66,10 @@ the fork.
 
 | Input | Default | |
 |---|---|---|
-| `semgrep`, `trivy`, `gitleaks` | `true` | Set to `false` to skip a job, e.g. `gitleaks: false` where it already runs elsewhere. |
+| `semgrep`, `trivy`, `gitleaks` | `true` | Set to `false` to skip a tool, e.g. `gitleaks: false` where it already runs elsewhere. |
 | `semgrep-rules` | `p/default p/owasp-top-ten p/typescript p/react p/nextjs p/python p/dockerfile` | [Registry](https://semgrep.dev/explore) rulesets. |
 | `semgrep-fail-on` | `CRITICAL HIGH ERROR` | Semgrep severities that fail the job. |
-| `runs-on` | `ubuntu-latest` | Runner label for all jobs, e.g. a self-hosted runner. It needs bash, git (for the full-history checkout Gitleaks scans), jq 1.6 or later and Docker; if Docker is reached through a mounted socket, the work directory must have the same path on the host (the tools are `docker run` with the workspace mounted). |
+| `runs-on` | `ubuntu-latest` | Runner label for the job, e.g. a self-hosted runner. It needs bash, git (for the full-history checkout Gitleaks scans), jq 1.6 or later and Docker; if Docker is reached through a mounted socket, the work directory must have the same path on the host (the tools are `docker run` with the workspace mounted). |
 
 A private repo can keep the switch in a repository variable, so the scan
 falls back to the hosted runner when the variable is unset:
@@ -69,7 +77,7 @@ falls back to the hosted runner when the variable is unset:
 ```yaml
 jobs:
   scan:
-    uses: sebiweise/security-workflows/.github/workflows/scan.yml@v1.1.1
+    uses: sebiweise/security-workflows/.github/workflows/scan.yml@v2.0.0
     with:
       runs-on: ${{ vars.LINUX_RUNNER || 'ubuntu-latest' }}
 ```
